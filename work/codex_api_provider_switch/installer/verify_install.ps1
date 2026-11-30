@@ -4,7 +4,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$version = "1.3.12"
+$version = "1.3.14"
 $exeName = $ExeName
 if ($ExeName -eq "Codex Provider Switch.exe" -and @(Get-Process -Name 'Codex Provider Switch*' -ErrorAction SilentlyContinue).Count) {
     throw "An existing app is running. Use an isolated validation installer and -ExeName instead of stopping the user's app."

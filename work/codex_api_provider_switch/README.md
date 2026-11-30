@@ -1,14 +1,35 @@
-# Codex Provider Switch v1.3.12
+# Codex Provider Switch v1.3.14
 
 源码入口：`codex_api_provider_switch.py`
 
 ## 下载与配置
 
-- [下载 1.3.12 安装包（推荐）](https://github.com/HuiGaaGit/codex-provider-switch/releases/download/v1.3.12/Codex-Provider-Switch-Setup-1.3.12.exe)
-- [下载 1.3.12 便携版](https://github.com/HuiGaaGit/codex-provider-switch/releases/download/v1.3.12/Codex-Provider-Switch-1.3.12.exe)
-- [发布页面](https://github.com/HuiGaaGit/codex-provider-switch/releases/tag/v1.3.12) · [交付说明与 SHA-256](../../docs/releases/v1.3.12.md)
+- [下载 1.3.14 Windows x64 安装包（推荐）](https://github.com/HuiGaaGit/codex-provider-switch/releases/download/v1.3.14/Codex-Provider-Switch-Setup-1.3.14.exe)
+- [下载 1.3.14 Windows x64 便携版](https://github.com/HuiGaaGit/codex-provider-switch/releases/download/v1.3.14/Codex-Provider-Switch-1.3.14.exe)
+- [1.3.14 交付说明与 SHA-256](../../docs/releases/v1.3.14.md)
+- [GitHub 1.3.14 发布页面](https://github.com/HuiGaaGit/codex-provider-switch/releases/tag/v1.3.14) · [下载校验文件](https://github.com/HuiGaaGit/codex-provider-switch/releases/download/v1.3.14/SHA256SUMS-1.3.14.txt)
+
+本地构建产物继续保存在 `outputs/codex_api_provider_switch/`，文件名使用空格；GitHub 下载文件名使用连字符，文件内容和 SHA-256 相同。
 
 DeepSeek 已内置官方 API 地址 `https://api.deepseek.com`。在“供应商配置”保存自己的 DeepSeek Key 后，到总览“模型 API”选择 DeepSeek 并点击切换；只切换下拉框不会改变当前 Codex 路由。GLM / DeepSeek 的 Key、模型目录与设置独立保存。
+
+## 1.3.14 变更
+
+- 认证探测只使用 Codex App 随附程序，优先运行中的 App，其次已安装 App；不回退到 PATH/npm CLI。运行中的 App Home 从主进程环境确认，读不到则明确报告未知，不猜测其他目录。
+- 首次部署不再继承启动 CLI 的 CODEX_HOME。手动选定配置目录与 App 不一致时提示并禁用官号切换，登录/退出也拒绝执行；API 档案不被清理。
+- 所有认证子进程固定 App Home 和工作目录，去掉外部 API Key、Access Token、CLI 程序/端点及认证覆盖环境变量；保留正常代理环境。正式登录临时指定 ChatGPT 方式，不写回配置。
+- 状态只解析 App 认证程序明确返回的认证方式；错误、API Key 或未分类凭据不解锁官号。检查失败清除旧状态；无法运行 App 退出时不再直接删除 auth.json。
+- 界面区分“已保存 App 官方账号凭据”和当前路由。App/CLI 使用相同 Home 时共享官方凭据库，不能将其声称为两个独立账号；独立目录的 CLI 不参与检测。
+- 147 项回归测试与源码、Qt/托盘及 Tk 兼容冒烟通过。本机 App 定位和认证程序只读检查通过，实际 config/auth 前后哈希相同；未执行真实登录、退出或重启。保留 1.3.13 及更早产物。
+
+## 1.3.13 变更
+
+- 总览切换到官号时直接执行，不再询问是否保留其他 API 共存。后端强制官号独占，旧调用传入 `disconnect_others=False` 也会断开其他供应商。
+- 断开会清理 bearer/env_key/认证头并设置 `requires_openai_auth=false`，防止被断开的 API 借用官号认证；本地加密 Key、地址、模型和官方 auth 保留，切回 API 时重新恢复其认证策略。
+- 官号未指定模型时使用 Codex 官方默认，不沿用 GLM / DeepSeek 模型名；已指定官号模型不改变。
+- Qt 配置预览的模型 JSON 和 config.toml 改用独立行号编辑器；行号随滚动、行数、字号更新，横向滚动时固定，当前行高亮。Tk 兼容界面的模型目录也有行号，不把数字插入文件或剪贴板。
+- 127 项测试及 Qt/托盘、Tk 冒烟通过，覆盖各供应商与官号往返、拒绝共存旧参数、未登录不误断开、行号滚动/字号/复制/撤销及文本不变性。测试使用临时目录，不操作真实登录或重启。
+- 保持 1.3.12 余额查询和已移除监控模块的行为；从官号切换到 API 的原有策略不变。重启仍遵循原通用设置。
 
 ## 1.3.12 变更
 
@@ -32,12 +53,12 @@ python codex_api_provider_switch.py --tray-smoke-test
 ## 打包
 
 ```powershell
-python -m PyInstaller --noconfirm --distpath ..\..\outputs\codex_api_provider_switch "Codex Provider Switch-1.3.12.spec"
-& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Qp "installer\Codex Provider Switch-1.3.12.iss"
+python -m PyInstaller --noconfirm --distpath ..\..\outputs\codex_api_provider_switch "Codex Provider Switch-1.3.14.spec"
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Qp "installer\Codex Provider Switch-1.3.14.iss"
 .\installer\verify_install.ps1
 ```
 
-安装包内置图标、许可、重启助手、GLM 和 DeepSeek 模型目录；分别注入 `models-glm.json`、`models-deepseek.json`。便携版为 `outputs/codex_api_provider_switch/Codex Provider Switch-1.3.12.exe`，安装包为同目录 `Codex Provider Switch-Setup-1.3.12.exe`。运行版本来自 `provider_switch/constants.py`，文件版本来自 `assets/version_info-1.3.12.txt`。保留全部旧版产物。
+安装包内置图标、许可、重启助手、GLM 和 DeepSeek 模型目录；分别注入 `models-glm.json`、`models-deepseek.json`。便携版为 `outputs/codex_api_provider_switch/Codex Provider Switch-1.3.14.exe`，安装包为同目录 `Codex Provider Switch-Setup-1.3.14.exe`。运行版本来自 `provider_switch/constants.py`，文件版本来自 `assets/version_info-1.3.14.txt`。保留全部旧版产物。
 
 ## 1.3.11 变更
 

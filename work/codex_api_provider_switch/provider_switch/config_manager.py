@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .constants import BACKUP_DIRECTORY_NAME, DEFAULT_CODEX_HOME, MODEL_CATALOG_NAME
+from .desktop_runtime import locate_desktop_runtime
 from .models import ConfigSnapshot, ProviderProfile
 
 
@@ -31,9 +32,9 @@ AQYIMIN_SAFE_IMAGE_HEADER_VALUES = {"local-image-extension"}
 
 def discover_codex_homes() -> list[Path]:
     candidates: list[Path] = []
-    env_home = os.environ.get("CODEX_HOME")
-    if env_home:
-        candidates.append(Path(env_home).expanduser())
+    runtime = locate_desktop_runtime()
+    if runtime is not None and runtime.codex_home is not None:
+        candidates.append(runtime.codex_home)
     user_profile = os.environ.get("USERPROFILE")
     if user_profile:
         candidates.append(Path(user_profile) / ".codex")
@@ -45,7 +46,10 @@ def discover_codex_homes() -> list[Path]:
         if normalized not in seen:
             seen.add(normalized)
             result.append(candidate.resolve(strict=False))
-    result.sort(key=lambda path: (not (path / "config.toml").exists(), str(path)))
+    # Keep App/default-user preference. Inheriting a CLI's CODEX_HOME used to
+    # redirect first deployment to the CLI's credentials/configuration.
+    app_home = runtime.codex_home.resolve(strict=False) if runtime and runtime.codex_home else None
+    result.sort(key=lambda path: (app_home is not None and path != app_home, not (path / "config.toml").exists()))
     return result
 
 
@@ -554,6 +558,14 @@ def _remove_provider_auth_fields(
     return "".join(lines)
 
 
+def _disconnect_provider_connection(text: str, provider_key: str) -> str:
+    stripped = _remove_provider_auth_fields(text, provider_key, remove_headers=True)
+    if _table_bounds(stripped.splitlines(keepends=True), f"model_providers.{provider_key}") is None:
+        return stripped
+    # A disconnected API must not fall back to retained ChatGPT credentials.
+    return _upsert_provider_table(stripped, provider_key, {"requires_openai_auth": False})
+
+
 class ConfigManager:
     def __init__(self, codex_home: Path) -> None:
         self.codex_home = codex_home.expanduser().resolve(strict=False)
@@ -978,14 +990,14 @@ class ConfigManager:
             self._capture_aqyimin_image_config(original)
         if profile.kind == "official":
             updated = _set_top_level(original, "model_provider", None)
-            if profile.model:
-                updated = _set_top_level(updated, "model", profile.model)
+            # Empty means the official client's default, not the last GLM/DS model.
+            updated = _set_top_level(updated, "model", profile.model or None)
             updated = _set_top_level(updated, "model_catalog_json", None)
             if leaving_aqyimin:
                 updated = _set_top_level(updated, "service_tier", None)
                 updated = _set_table_key(updated, "features", "image_generation", None)
             for key in clear_other_keys or []:
-                updated = _remove_provider_auth_fields(updated, key, remove_headers=True)
+                updated = _disconnect_provider_connection(updated, key)
             return updated, "openai"
         if not profile.base_url:
             raise ConfigError(f"{profile.display_name} 尚未配置 API 地址。")
@@ -1056,7 +1068,7 @@ class ConfigManager:
                 updated, provider_key, remove_credentials=False, remove_headers=True
             )
         for key in clear_other_keys or []:
-            updated = _remove_provider_auth_fields(updated, key, remove_headers=True)
+            updated = _disconnect_provider_connection(updated, key)
         self._validate_rendered(updated, provider_key)
         return updated, provider_key
 
@@ -1108,8 +1120,7 @@ class ConfigManager:
                 updated = _remove_table(updated, f"model_providers.{key}")
 
         if profile.kind == "official":
-            if profile.model:
-                updated = _set_top_level(updated, "model", profile.model)
+            updated = _set_top_level(updated, "model", profile.model or None)
             try:
                 restored = tomllib.loads(updated)
             except tomllib.TOMLDecodeError as exc:
@@ -1230,20 +1241,7 @@ class ConfigManager:
             original, encoding = self.read()
             updated = original
             for key in keys:
-                stripped = _remove_provider_auth_fields(updated, key, remove_headers=True)
-                # A retained official session must never become the implicit
-                # credential for a provider that the user just disconnected.
-                # Keep the provider table and its non-secret options, but
-                # explicitly disable official auth until the next switch
-                # writes that provider's intended policy again.
-                if _table_bounds(
-                    stripped.splitlines(keepends=True), f"model_providers.{key}"
-                ) is not None:
-                    disabled = _upsert_provider_table(
-                        stripped, key, {"requires_openai_auth": False}
-                    )
-                else:
-                    disabled = stripped
+                disabled = _disconnect_provider_connection(updated, key)
                 if disabled != updated:
                     cleared.append(key)
                 updated = disabled

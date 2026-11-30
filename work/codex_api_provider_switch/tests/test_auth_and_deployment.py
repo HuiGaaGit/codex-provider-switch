@@ -264,6 +264,7 @@ class DeploymentPolicyTests(unittest.TestCase):
             controller = build_controller(Path(name), active_glm=True)
             controller.auth = FakeAuthManager(controller.codex_home, logged_in=True)  # type: ignore[assignment]
             controller._set_auth_retention(True)
+            controller.settings.profiles["openai"].model = "gpt-5.6-sol"
 
             controller.switch_profile("openai", disconnect_others=True)
 
@@ -271,6 +272,7 @@ class DeploymentPolicyTests(unittest.TestCase):
             provider = parsed["model_providers"]["cch_gz"]
             self.assertNotIn("experimental_bearer_token", provider)
             self.assertEqual("https://open.bigmodel.cn/api/v1", provider["base_url"])
+            self.assertEqual("gpt-5.6-sol", parsed["model"])
 
     def test_openai_switch_clears_manual_provider_tables_not_in_settings(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -309,7 +311,7 @@ class DeploymentPolicyTests(unittest.TestCase):
             self.assertTrue(controller.settings.retain_official_auth)
             self.assertEqual(1, fake_auth.login_calls)
 
-    def test_openai_switch_keep_alive_preserves_glm_bearer(self) -> None:
+    def test_openai_switch_ignores_legacy_keep_alive_and_preserves_saved_key(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             controller = build_controller(Path(name), active_glm=True)
             controller.auth = FakeAuthManager(controller.codex_home, logged_in=True)  # type: ignore[assignment]
@@ -319,7 +321,61 @@ class DeploymentPolicyTests(unittest.TestCase):
 
             parsed = tomllib.loads((controller.codex_home / "config.toml").read_text(encoding="utf-8"))
             provider = parsed["model_providers"]["cch_gz"]
-            self.assertEqual("glm-key", provider["experimental_bearer_token"])
+            self.assertNotIn("experimental_bearer_token", provider)
+            self.assertEqual("glm-key", controller.store.vault.load()["glm"])
+
+    def test_official_switch_is_exclusive_from_every_api_and_can_switch_back(self) -> None:
+        for initial in ("relay1", "relay2", "glm", "deepseek"):
+            with self.subTest(initial=initial), tempfile.TemporaryDirectory() as name:
+                controller = build_controller(Path(name))
+                controller.auth = FakeAuthManager(controller.codex_home, logged_in=True)
+                controller._set_auth_retention(True)
+                controller.settings.profiles["relay2"].base_url = "https://api2.example/v1"
+                controller.settings.profiles["relay2"].model = "gpt-5.6-sol"
+                controller.credentials.update(relay2="test-api2-key", deepseek="test-deepseek-key")
+                auth_file = controller.codex_home / "auth.json"
+                auth_bytes = b'{"auth_mode":"chatgpt","tokens":{"access_token":"test-account"}}'
+                auth_file.write_bytes(auth_bytes)
+                controller.switch_profile(initial)
+                config_file = controller.config.config_path
+                config_file.write_text(config_file.read_text(encoding="utf-8") +
+                    '\n[model_providers.manual_legacy]\nname = "Manual"\n'
+                    'base_url = "https://manual.example/v1"\n'
+                    'experimental_bearer_token = "test-legacy-key"\n'
+                    'env_key = "TEST_LEGACY_KEY"\n'
+                    'http_headers = { Authorization = "test-header" }\n', encoding="utf-8")
+                before = controller.current_snapshot()
+                saved_keys = controller.credentials.copy()
+                saved_profiles = {pid: p.to_dict() for pid, p in controller.settings.profiles.items()}
+                result = controller.switch_profile("openai", disconnect_others=False)
+                parsed = tomllib.loads(config_file.read_text(encoding="utf-8"))
+                self.assertNotIn("model_provider", parsed)
+                self.assertNotIn("model", parsed)
+                self.assertNotIn("model_catalog_json", parsed)
+                for key, provider in parsed.get("model_providers", {}).items():
+                    self.assertNotIn("experimental_bearer_token", provider)
+                    self.assertNotIn("env_key", provider)
+                    self.assertNotIn("Authorization", provider.get("http_headers", {}))
+                    self.assertFalse(provider["requires_openai_auth"])
+                    self.assertEqual(before.providers[key]["base_url"], provider["base_url"])
+                self.assertEqual(saved_keys, controller.store.vault.load())
+                self.assertEqual(saved_profiles, {pid: p.to_dict() for pid, p in controller.settings.profiles.items()})
+                self.assertEqual(auth_bytes, auth_file.read_bytes())
+                self.assertTrue(result.backup_path.is_file())
+                controller.switch_profile(initial)
+                restored = controller.current_snapshot()
+                self.assertEqual(saved_keys[initial], restored.providers[restored.model_provider]["experimental_bearer_token"])
+                self.assertEqual(auth_bytes, auth_file.read_bytes())
+
+    def test_unavailable_official_account_does_not_disconnect_api(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            controller = build_controller(Path(name), active_glm=True)
+            controller.auth = FakeAuthManager(controller.codex_home, logged_in=False)
+            controller._set_auth_retention(True)
+            before = controller.config.config_path.read_bytes()
+            with self.assertRaises(CodexAuthError):
+                controller.switch_profile("openai", disconnect_others=False)
+            self.assertEqual(before, controller.config.config_path.read_bytes())
 
     def test_disconnect_other_providers_keeps_active_glm_connection(self) -> None:
         with tempfile.TemporaryDirectory() as name:

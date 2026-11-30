@@ -19,6 +19,7 @@ from .models import ProviderProfile, ProviderTelemetry, TokenUsage
 from .monitoring import check_provider
 from .settings import PROVIDER_KEY_RE, SettingsError, validate_settings
 from .threadripper import install_threadripper
+from .tk_line_numbers import TextLineNumbers
 
 
 FONT = "Microsoft YaHei UI"
@@ -717,7 +718,7 @@ class ProviderSwitchApp(tk.Tk):
         )
         editor_frame.grid(row=1, column=0, sticky="nsew")
         page.grid_rowconfigure(1, weight=1)
-        editor_frame.grid_columnconfigure(0, weight=1)
+        editor_frame.grid_columnconfigure(1, weight=1)
         editor_frame.grid_rowconfigure(0, weight=1)
         self.catalog_text = tk.Text(
             editor_frame,
@@ -735,12 +736,14 @@ class ProviderSwitchApp(tk.Tk):
             padx=14,
             pady=12,
         )
-        self.catalog_text.grid(row=0, column=0, sticky="nsew")
+        self.catalog_text.grid(row=0, column=1, sticky="nsew")
         y_scroll = ttk.Scrollbar(editor_frame, orient="vertical", command=self.catalog_text.yview)
         x_scroll = ttk.Scrollbar(editor_frame, orient="horizontal", command=self.catalog_text.xview)
-        y_scroll.grid(row=0, column=1, sticky="ns")
-        x_scroll.grid(row=1, column=0, sticky="ew")
+        y_scroll.grid(row=0, column=2, sticky="ns")
+        x_scroll.grid(row=1, column=1, sticky="ew")
         self.catalog_text.configure(yscrollcommand=y_scroll.set, xscrollcommand=x_scroll.set)
+        self.catalog_line_numbers = TextLineNumbers(editor_frame, self.catalog_text, y_scroll)
+        self.catalog_line_numbers.grid(row=0, column=0, sticky="ns")
         self.catalog_status_var = tk.StringVar(value="尚未载入")
         tk.Label(
             page,
@@ -1052,7 +1055,11 @@ class ProviderSwitchApp(tk.Tk):
             else "策略：不保留官方登录态；API1、API2、GLM、DeepSeek 不受影响，OpenAI 直连已停用"
         )
         file_state = "存在" if status.auth_file_exists else "未发现（凭据也可能位于系统凭据库）"
-        self.auth_path_var.set(f"auth.json：{file_state} · {status.auth_path}")
+        detail = f"\n{status.detail}" if status.detail else ""
+        self.auth_path_var.set(
+            f"App auth.json：{file_state} · {status.auth_path}{detail}"
+            "\n仅检查 App 对应凭据库；CLI 使用相同目录时共享认证。"
+        )
         color = COLORS["success"] if status.official_account_logged_in else COLORS["warning"]
         self.auth_status_label.configure(foreground=color)
         try:
@@ -1441,7 +1448,7 @@ class ProviderSwitchApp(tk.Tk):
             current_id = self.controller.detect_active_profile()
         except Exception:
             current_id = self.controller.settings.active_profile_id
-        if current_id != "openai" and profile_id != "openai":
+        if profile_id == "openai" or current_id != "openai":
             disconnect_others = True
         else:
             detail = "Codex 将自动重启。" if self.controller.settings.auto_restart else "切换后请手动重启 Codex。"
@@ -1556,8 +1563,11 @@ class ProviderSwitchApp(tk.Tk):
                     self.refresh_all()
                 elif event == "auth_failed":
                     self._auth_running = False
+                    self.auth_status_data = AuthStatus("unknown", False, self.controller.codex_home / "auth.json")
                     self.auth_check_button.configure(state="normal", text="检查状态")
                     self.deployment_status_var.set(f"登录态检查失败：{payload}")
+                    self.refresh_deployment_view()
+                    self.refresh_all(local_only=True)
                 elif event == "auth_login_done":
                     _, status = payload  # type: ignore[misc]
                     self.auth_status_data = status
@@ -1823,6 +1833,8 @@ class SetupWizard(tk.Toplevel):
                     f"auth.json：{'存在' if self.detected_auth_status.auth_file_exists else '未发现'}",
                 )
             )
+            if self.detected_auth_status.detail:
+                details.append(self.detected_auth_status.detail)
             self.environment_status.set("\n\n".join(details))
             return snapshot
         except Exception as exc:

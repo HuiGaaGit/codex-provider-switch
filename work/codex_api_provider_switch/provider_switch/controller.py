@@ -200,9 +200,18 @@ class ApplicationController:
     def auth_status(self) -> AuthStatus:
         return self.auth.status()
 
+    def _ensure_app_auth_access(self) -> None:
+        status = self.auth_status()
+        if status.state in {"unavailable", "unknown", "home_mismatch"}:
+            raise CodexAuthError(status.detail or status.label)
+
     def openai_available(self, status: AuthStatus | None = None) -> bool:
         current = status or self.auth_status()
-        return self.settings.retain_official_auth and current.official_account_logged_in
+        return (
+            self.settings.retain_official_auth
+            and current.auth_path.parent.resolve(strict=False) == self.codex_home.resolve(strict=False)
+            and current.official_account_logged_in
+        )
 
     def profile_ready(self, profile_id: str, status: AuthStatus | None = None) -> bool:
         profile = self.settings.profiles.get(profile_id)
@@ -258,6 +267,8 @@ class ApplicationController:
         retain_official_auth: bool,
         progress: ProgressCallback | None = None,
     ) -> OperationResult:
+        if not retain_official_auth:
+            self._ensure_app_auth_access()
         self._set_auth_retention(retain_official_auth)
         if profile_id == "openai" and not self.openai_available():
             raise CodexAuthError("OpenAI 直连需要先完成官方账号登录。")
@@ -314,6 +325,7 @@ class ApplicationController:
     def clear_official_login(
         self, progress: ProgressCallback | None = None
     ) -> tuple[OperationResult | None, AuthStatus]:
+        self._ensure_app_auth_access()
         active = self.detect_active_profile()
         switched: OperationResult | None = None
         self._set_auth_retention(False)
@@ -446,7 +458,9 @@ class ApplicationController:
         if progress:
             progress("正在备份并写入 config.toml")
         target_key = self._target_provider_key(profile)
-        if disconnect_others:
+        # Official-account mode is always exclusive, including older callers
+        # which still pass disconnect_others=False. Keep stored profile data.
+        if profile.kind == "official" or disconnect_others:
             exclude = set() if profile.kind == "official" else {target_key}
             clear_keys = self._managed_provider_keys(exclude)
         else:

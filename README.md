@@ -2,17 +2,23 @@
 
 Windows 桌面工具，用一个稳定的 Codex provider 标签在 OpenAI 直连、API1、API2 与可选的 GLM / DeepSeek 之间切换，提供历史会话兼容、配置调整、官方登录管理与手动余额/额度查询。
 
-当前交付版本：`1.3.12`。本版增加 DeepSeek 余额查询，并按需移除监控模块与后台扫描。
+最新版本：`1.3.14`。本版将官方认证检测绑定到 Codex App，排除独立 CLI 的程序、目录和环境凭据干扰；同时包含官号切换自动断开其他 API、配置预览行号。Windows 安装包和便携版均可从下方 GitHub Release 下载。
 
-## 下载 1.3.12
+## 下载最新版（1.3.14）
 
-- [Windows x64 安装包（推荐）](https://github.com/HuiGaaGit/codex-provider-switch/releases/download/v1.3.12/Codex-Provider-Switch-Setup-1.3.12.exe)
-- [Windows x64 便携版](https://github.com/HuiGaaGit/codex-provider-switch/releases/download/v1.3.12/Codex-Provider-Switch-1.3.12.exe)
-- [发布页面](https://github.com/HuiGaaGit/codex-provider-switch/releases/tag/v1.3.12) · [更新说明与校验值](docs/releases/v1.3.12.md) · [历史版本](https://github.com/HuiGaaGit/codex-provider-switch/releases)
+- [Windows x64 安装包（推荐）](https://github.com/HuiGaaGit/codex-provider-switch/releases/download/v1.3.14/Codex-Provider-Switch-Setup-1.3.14.exe)
+- [Windows x64 便携版](https://github.com/HuiGaaGit/codex-provider-switch/releases/download/v1.3.14/Codex-Provider-Switch-1.3.14.exe)
+- [发布页面](https://github.com/HuiGaaGit/codex-provider-switch/releases/tag/v1.3.14) · [更新说明](docs/releases/v1.3.14.md) · [SHA-256 校验文件](https://github.com/HuiGaaGit/codex-provider-switch/releases/download/v1.3.14/SHA256SUMS-1.3.14.txt) · [历史版本](https://github.com/HuiGaaGit/codex-provider-switch/releases)
 
 安装包不包含任何用户 Key 或官方账号凭据。在原 Windows 用户下升级并沿用原 Codex Home，可继续使用已保存的供应商档案；换电脑需要重新填写 Key。
 
 ## 本次更新
+
+1.3.14 只使用 Codex App 随附的 `resources/codex.exe` 检查和管理官方凭据，不再查找 PATH/npm 中的 CLI。优先定位运行中 App 并读取其 `CODEX_HOME`，配置目录不匹配时提示且不解锁官号；首次目录发现也不再继承启动 CLI 的 Home。检查、登录和退出均固定 App 目录，清除外部 CLI 的认证和端点环境变量，失败时不沿用旧登录结果或误删凭据。详见 [1.3.14 交付说明](docs/releases/v1.3.14.md)。
+
+App 与 CLI 使用同一 Codex Home 时，官方机制会共享 `auth.json` 或对应系统凭据库，无法区分凭据最初在哪个界面登录。界面因此显示“已保存官方账号凭据”，不将它等同于 App 正在使用官号或网络认证已验证。独立目录的 CLI 账号不参与 App 状态判断。
+
+1.3.13 切换到 OpenAI 官号时直接断开所有其他 API 连接，不再弹出“保留共存”选择。清理连接凭据并禁止断开的 API 借用官号认证，但保留本地加密 Key、地址、模型、官方 auth 与历史。配置预览的 `config.toml` 和 GLM / DeepSeek 模型目录均增加独立行号边栏，随滚动、行数和字体变化同步，行号不会混入复制或保存的文件。详见 [1.3.13 交付说明](docs/releases/v1.3.13.md)。
 
 1.3.12 增加 DeepSeek 官方余额查询，显示币种、可用总余额、赠送余额和充值余额；总览“查余额”和供应商配置“仅查询余额”均可使用，不需要先切换到 DeepSeek 或选择模型。移除监控模块、Token 仪表盘、总览监控统计及自动扫描；保留托盘驻留、手动链路测试和其他供应商额度查询。详见 [1.3.12 交付说明](docs/releases/v1.3.12.md)。
 
@@ -56,7 +62,8 @@ DeepSeek 配置步骤：
 
 ## 切换与历史兼容
 
-- OpenAI 直连：取消自定义 `model_provider` 默认值，继续使用 Codex 当前 OpenAI/ChatGPT 登录；只有检测到保留的官方登录态时按钮才可用。
+- OpenAI 直连：取消自定义 `model_provider` 默认值，继续使用 Codex 当前 OpenAI/ChatGPT 登录；只有检测到保留的官方登录态时按钮才可用。点击切换后自动断开所有其他 API，不再询问共存；旧调用即使请求保留连接也会执行官号隔离。
+- 官号档案未指定模型时使用 Codex 官方默认，不沿用上一条 GLM / DeepSeek 链路的模型名；已指定官号模型继续使用原设置。
 - API1 / API2：写入各自的 `base_url`、模型和 `experimental_bearer_token`，名称与 Key 可本地修改；新装默认显示名是 `API1` 和 `API2`。
 - API1 / API2 默认写入 Codex Fast mode：`service_tier = "fast"` 与 `[features].fast_mode = true`；如果 API1 使用 `aqyimin.chat` 且原配置已有明确 `priority`，会保留该供应商的显式 tier，同时启用 Fast mode 标记。
 - GLM：写入 `responses` 协议、GLM 模型、Key 和当前 Codex Home 下的 `models-glm.json`；切换时会同步未归档会话线程的模型字段，重新打开旧会话也会跟随当前 API 模型。团队项目 ID 使用 `proj_xxxxxxx`，保存时自动纠正粘贴产生的空格分隔。旧版本写入的纯 GLM `models.json` 会自动迁移到独立文件。
@@ -64,12 +71,12 @@ DeepSeek 配置步骤：
 - aqyimin.chat GPT 中转：只有 API1 地址的主机属于 `aqyimin.chat`（含 `www` 和子域名）时，切回该供应商才恢复原配置中的 GPT 模型、图像能力相关模型目录和推理配置；切换 GLM 时使用独立的 `models-glm.json`，不再污染 API1 原来的 `models.json`。旧版本留下的歧义 `models.json` 备份不会被恢复到 API1。API1 改成其他供应商 URL 后，完全按 API2 的通用中转策略处理，并清理残留的 AP1 专用字段。
 - AP1 认证兼容：aqyimin.chat 始终使用自己的 bearer/API Key，启动时会把旧配置误写的 `requires_openai_auth = true` 修正为 `false`，并只在缺失时补齐 `features.image_generation` 与 `local-image-extension` 头；明确的人工禁用或自定义值会保留。
 - 图像调用边界：AP1 的 Codex 图像扩展/图片输入与 GPT Image 2 本地生成命令是两条链路。后者由 OpenAI Platform API 凭据驱动，按官方文档读取独立的 `OPENAI_API_KEY`；切换器不会把 AP1/GLM Key 复制到该环境变量。
-- API1 / API2 / GLM / DeepSeek 之间切换时直接写入目标路由，不再弹出“保留共存”选择；涉及 OpenAI 直连时仍保留确认提示。
+- API1 / API2 / GLM / DeepSeek 之间切换，以及切换到 OpenAI 官号时，均直接应用目标配置，不弹出共存选择。从官号切换到 API 的原有策略保持不变。
 - GLM 切换会清掉旧配置里遗留的 `env_key` 和 `http_headers`（尤其是 `OPENAI_API_KEY`、`x-openai-actor-authorization`），避免认证来源歧义和应用专用请求头破坏 GLM 流式响应；`experimental_bearer_token` 是唯一认证来源。
-- 保留官方登录态与 GLM 不冲突：GLM 始终写入 `requires_openai_auth = false` 并使用自己的 bearer token；官方凭据缓存保持不变，切回 OpenAI 时继续使用。
+- 保留官方登录态与 GLM 不冲突：GLM 始终写入 `requires_openai_auth = false` 并使用自己的 bearer token；官方凭据缓存保持不变，切回 OpenAI 时继续使用。保留登录态不等于保留 API 连接；断开的 API 会清理 bearer/env_key/认证头并禁用官方认证回退，重新切回时从本地档案恢复自身认证配置。
 - “保持同一 provider 标签”默认开启。第三方供应商切换时复用首次读取到的 provider key（本机当前为 `cch_gz`），避免新会话按多个标签分裂。
 - OpenAI 直连不会删除第三方 provider 注册段，因此已有历史会话仍能解析原 provider。
-- “部署与登录”可运行 `codex login status`、启动 `codex login` 或执行 `codex logout`。新增“登录并切换直连”可一次完成官方登录、官方路由启用和第三方 API 当前连接断开；选择不保留官方登录态后，软件会清除当前 Codex Home 的 `auth.json`，并把中转切换为独立 API Key 模式；重新登录不会改动中转 1 / 2 的地址与 Key。
+- “部署与登录”使用 App 随附程序执行官方认证命令；不再调用单独安装的 CLI。新增“登录并切换直连”可一次完成官方登录、官方路由启用和第三方 API 当前连接断开；选择不保留官方登录态后，软件会清除已确认属于 App 的 Codex Home 凭据，并把中转切换为独立 API Key 模式；重新登录不会改动中转 1 / 2 的地址与 Key。无法确认 App 或目录不匹配时拒绝清理，不转而删除 CLI 的认证文件。
 - 每次写入前在 `.codex\provider-switch-backups\` 创建时间戳备份；写入后重新解析验证，失败时尝试自动回滚。
 - 如果 Threadripper 可用，切换后自动同步并校验会话索引。工具页也可随时手动同步。
 - 自动重启默认开启。重启助手只结束 Codex 应用进程，不再使用进程树终止；配置始终先保存、验证，再尝试重启，因此从 Codex 内打开本工具时也不会被一同关闭。
@@ -85,6 +92,8 @@ GLM 内置目录来自用户提供的 `models.json`，当前包含：
 DeepSeek 使用独立内置目录，包含 `deepseek-flash`（默认，文字及图片输入）和 `deepseek-v4-pro`（文字输入）。
 
 “配置预览及调整”功能区分为上下两部分。上半部分通过供应商选择器独立编辑 GLM / DeepSeek 模型目录，支持读取本机文件、恢复内置版本、直接编辑、JSON/模型字段校验和一键保存注入。下半部分是当前 `config.toml`：支持读取、按当前供应商恢复默认模板、TOML 校验、人工调整和保存；恢复默认只载入编辑器，确认后再保存。保存时会备份原文件，并把当前供应商名称、地址、模型、认证策略和 bearer token 同步回本机供应商档案，后续一键切换会保留这些兼容调整。
+
+1.3.13 起，两份 Qt 编辑器均显示独立行号，当前行号高亮；滚动、编辑、撤销、字体和行数变化会同步更新，横向滚动时行号保持固定。Tk 兼容界面现有模型目录编辑器也显示行号。行号不属于文件内容，不影响 JSON/TOML 校验、复制或保存。
 
 默认 GLM 配置为：
 
@@ -110,7 +119,7 @@ experimental_bearer_token = "<本机保存的 Key>"
 - DeepSeek：使用自己的 Bearer Key 查询 [GET /user/balance](https://api-docs.deepseek.com/api/get-user-balance/)。显示 CNY / USD 各自的可用总余额、赠送余额、充值余额及查询时间，金额使用千分位和两位小数，不合并不同币种、不伪造剩余百分比。
 - 默认仅对 `https://api.deepseek.com`（兼容其 `/v1` 基址）自动使用官方余额地址；自定义 API 地址必须显式填写兼容的余额接口，避免把中转 Key 自动发送给官方。1.3.11 已保存的官方 DeepSeek 档案无需重新部署。
 - 总览“查余额”与供应商配置“仅查询余额”均只读取已保存凭据，不写 `config.toml` 或 `auth.json`，不切换、不重启、不调用模型。未启用 DeepSeek 或尚未选择模型时仍可查余额。零余额、认证失败、限流、空响应和网络异常分别处理，失败不会显示“余额已更新”。
-- OpenAI 直连：官方登录检查通过 `codex login status` 单独执行；只有 ChatGPT/官方账号凭据会解锁直连按钮，API Key 不作为官方账号登录态。
+- OpenAI 直连：官方登录检查由 App 随附程序在 App 对应目录执行；只有该凭据库明确返回 ChatGPT 官方账号状态才可解锁，API Key、未知状态、错目录和外部 CLI 登录均不作为依据。
 - API1 / API2 / DeepSeek：手动连通性检查使用对应 Key 请求兼容 `/models`，与余额/额度查询分开；查询余额成功不代表模型链路健康。
 - GLM：额度查询使用 Coding Plan 配额接口；个人套餐留空组织/项目 ID，团队套餐必须同时填写 `org-...` 和 `proj-...`，软件会自动改用团队额度请求。
 - GLM Coding Plan Key 可显示 5 小时和周额度及重置时间。普通按量 Key 可能返回“不存在 Coding Plan”，此时明确提示不支持，不伪造剩余额度。
@@ -125,7 +134,7 @@ experimental_bearer_token = "<本机保存的 Key>"
 - 非敏感设置位于 `.codex\codex-provider-switch\settings.json`。
 - 旧版 `.codex\codex_provider_switch_labels.json` 仅在首次迁移时读取，不删除、不覆盖。
 - 健康检查只向所配置的供应商地址发送对应 Key；日志、界面、测试结果均不输出完整 Key。
-- 程序只通过 Codex 官方 CLI 检查/管理登录态，不读取或展示完整 auth 内容；不删除会话、备份或旧版本交付物。
+- 程序只通过 Codex App 随附认证程序检查/管理凭据，不展示完整 auth 内容；读取 App 进程环境仅为定位 CODEX_HOME，不记录或展示其他环境变量。未确认 App 目录时不会退出账号或删除 auth。不删除会话、备份或旧版本交付物。
 - 应用图标采用 MIT 许可的 Tabler Icons `switch-horizontal` 图形并重新渲染；原始 SVG 和许可全文保存在 `assets/`。
 
 ## 源码结构
@@ -134,14 +143,15 @@ experimental_bearer_token = "<本机保存的 Key>"
 - `work/codex_api_provider_switch/provider_switch/`：配置、设置、模型目录、Threadripper、余额/额度、进程与 UI 模块。
 - `work/codex_api_provider_switch/assets/models.json`：内置 GLM 模型目录。
 - `work/codex_api_provider_switch/assets/models-deepseek.json`：内置 DeepSeek 模型目录。
-- `work/codex_api_provider_switch/Codex Provider Switch-1.3.12.spec`：PyInstaller 交付配置。
-- `work/codex_api_provider_switch/installer/Codex Provider Switch-1.3.12.iss`：免管理员权限的 Inno Setup 安装器配置。
-- `outputs/codex_api_provider_switch/Codex Provider Switch-1.3.12.exe`：可运行交付物。
-- `outputs/codex_api_provider_switch/Codex Provider Switch-Setup-1.3.12.exe`：推荐的 Windows 安装包，可选桌面快捷方式和开机托盘驻留。
+- `work/codex_api_provider_switch/provider_switch/desktop_runtime.py`：App 程序与目录探测。
+- `work/codex_api_provider_switch/Codex Provider Switch-1.3.14.spec`：PyInstaller 交付配置。
+- `work/codex_api_provider_switch/installer/Codex Provider Switch-1.3.14.iss`：免管理员权限的 Inno Setup 安装器配置。
+- `outputs/codex_api_provider_switch/Codex Provider Switch-1.3.14.exe`：可运行交付物。
+- `outputs/codex_api_provider_switch/Codex Provider Switch-Setup-1.3.14.exe`：推荐的 Windows 安装包，可选桌面快捷方式和开机托盘驻留。
 
 ## 验证与打包
 
-1.3.12 已通过 116 项测试、源码编译、Qt/托盘与 Tk 向导冒烟，以及余额界面的默认/小窗口截图检查。测试使用临时 Home、模拟响应和本机 HTTP 服务；未取得真实 DeepSeek Key，未实测真实账户余额。安装验证使用独立 AppId 和程序名，不关闭本机已运行的旧版本。详细范围与产物 SHA-256 见[交付说明](docs/releases/v1.3.12.md)。
+1.3.14 已通过 147 项测试、源码编译与 Qt/托盘冒烟，覆盖 App/CLI 隔离、目录错配拒绝、外部认证环境清理、失败不删凭据，以及已有官号往返、余额和配置行号。已在本机运行中 App 完成只读定位和认证检查，前后 auth/config 哈希一致；未执行真实账号登录/退出或重启。安装使用独立 AppId 和程序名验证。详细范围与产物 SHA-256 见[交付说明](docs/releases/v1.3.14.md)。
 
 在 `work\codex_api_provider_switch` 下运行：
 
@@ -150,16 +160,16 @@ python -m unittest discover -s tests -v
 python -m compileall -q codex_api_provider_switch.py provider_switch tests
 python codex_api_provider_switch.py --smoke-test
 python codex_api_provider_switch.py --tray-smoke-test
-python -m PyInstaller --noconfirm --distpath ..\..\outputs\codex_api_provider_switch "Codex Provider Switch-1.3.12.spec"
-& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Qp "installer\Codex Provider Switch-1.3.12.iss"
+python -m PyInstaller --noconfirm --distpath ..\..\outputs\codex_api_provider_switch "Codex Provider Switch-1.3.14.spec"
+& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Qp "installer\Codex Provider Switch-1.3.14.iss"
 ```
 
 打包后验证：
 
 ```powershell
-& "..\..\outputs\codex_api_provider_switch\Codex Provider Switch-1.3.12.exe" --version
-& "..\..\outputs\codex_api_provider_switch\Codex Provider Switch-1.3.12.exe" --smoke-test
-& "..\..\outputs\codex_api_provider_switch\Codex Provider Switch-1.3.12.exe" --tray-smoke-test
+& "..\..\outputs\codex_api_provider_switch\Codex Provider Switch-1.3.14.exe" --version
+& "..\..\outputs\codex_api_provider_switch\Codex Provider Switch-1.3.14.exe" --smoke-test
+& "..\..\outputs\codex_api_provider_switch\Codex Provider Switch-1.3.14.exe" --tray-smoke-test
 .\installer\verify_install.ps1
 ```
 

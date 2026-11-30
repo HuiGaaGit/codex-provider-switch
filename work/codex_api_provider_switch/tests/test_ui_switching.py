@@ -82,6 +82,23 @@ class QtSwitchEntryTests(unittest.TestCase):
         self.assertIn('"deepseek-flash"', self.window.catalog_editor.toPlainText())
         self.assertNotIn('"glm-5.3-flash"', self.window.catalog_editor.toPlainText())
 
+    def test_official_switch_never_opens_coexistence_dialog(self) -> None:
+        self.window.cached_auth = AuthStatus("chatgpt", True, self.controller.codex_home / "auth.json")
+        self.controller.settings.retain_official_auth = True
+        with patch("provider_switch.qt_ui.QMessageBox") as message_box:
+            for current in ("relay1", "relay2", "glm", "deepseek", "openai"):
+                self.controller.detect_active_profile = Mock(return_value=current)
+                self.window._start_switch.reset_mock()
+                self.window.confirm_switch("openai")
+                self.window._start_switch.assert_called_once_with("openai", True)
+            message_box.assert_not_called()
+
+    def test_both_configuration_previews_have_line_numbers(self) -> None:
+        from provider_switch.code_editor import CodeEditor
+        for editor in (self.window.catalog_editor, self.window.config_editor):
+            self.assertIsInstance(editor, CodeEditor)
+            self.assertGreater(editor.line_number_area.width(), 0)
+
     def test_monitor_module_is_removed(self) -> None:
         self.assertNotIn("monitoring", self.window.pages)
         self.assertNotIn("monitoring", self.window.nav_buttons)
@@ -161,6 +178,32 @@ class QtSwitchEntryTests(unittest.TestCase):
         self.assertIn("当前路由：relay1", self.window.auth_status_label.text())
         self.assertIn("未启用 OpenAI 直连", self.window.policy_detail.text())
         self.assertTrue(self.window.auth_direct_button.isEnabled())
+
+    def test_app_binding_error_is_visible_and_disables_official_switch(self) -> None:
+        self.controller.settings.retain_official_auth = True
+        self.window._handle_auth_status(AuthStatus(
+            "home_mismatch", True, self.controller.codex_home / "auth.json",
+            "请将 Codex Home 设为 App 的目录。",
+        ))
+        self.assertIn("App", self.window.auth_status_label.text())
+        self.assertIn("App 的目录", self.window.auth_path_label.text())
+        self.assertFalse(self.window.provider_cards["openai"].switch_button.isEnabled())
+
+    def test_auth_check_error_discards_stale_official_login(self) -> None:
+        self.window._busy_count = 0
+        self.controller.settings.retain_official_auth = True
+        self.window.cached_auth = AuthStatus("chatgpt", True, self.controller.codex_home / "auth.json")
+        self.window._handle_auth_error(RuntimeError("App 检查失败"))
+        self.assertFalse(self.window.cached_auth.official_account_logged_in)
+        self.assertFalse(self.window.provider_cards["openai"].switch_button.isEnabled())
+        self.assertTrue(self.window.auth_direct_button.isEnabled())
+
+    def test_local_refresh_failure_cannot_retain_enabled_official_button(self) -> None:
+        self.controller.settings.retain_official_auth = True
+        self.window.cached_auth = AuthStatus("chatgpt", True, self.controller.codex_home / "auth.json")
+        self.window._handle_local_state_error(RuntimeError("App 目录不可用"))
+        self.assertFalse(self.window.cached_auth.official_account_logged_in)
+        self.assertFalse(self.window.provider_cards["openai"].switch_button.isEnabled())
 
 
 if __name__ == "__main__":

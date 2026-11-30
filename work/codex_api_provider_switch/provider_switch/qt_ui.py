@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
 from .auth_manager import AuthStatus
 from .balances import format_balance_summary
 from .catalog import resource_path, validate_catalog_text
+from .code_editor import CodeEditor
 from .constants import APP_NAME, APP_VERSION, NATIVE_PROFILE_IDS, PROFILE_IDS
 from .config_manager import ConfigError, ConfigManager
 from .controller import ApplicationController, OperationResult
@@ -1145,7 +1146,7 @@ class ProviderSwitchWindow(QMainWindow):
             button.clicked.connect(slot)
             toolbar.addWidget(button)
         panel_layout.addLayout(toolbar)
-        self.catalog_editor = QPlainTextEdit()
+        self.catalog_editor = CodeEditor()
         self.catalog_editor.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.catalog_editor.setFont(QFont("Cascadia Code", 10))
         panel_layout.addWidget(self.catalog_editor, 1)
@@ -1174,7 +1175,7 @@ class ProviderSwitchWindow(QMainWindow):
             button.clicked.connect(slot)
             config_toolbar.addWidget(button)
         config_layout.addLayout(config_toolbar)
-        self.config_editor = QPlainTextEdit()
+        self.config_editor = CodeEditor()
         self.config_editor.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.config_editor.setFont(QFont("Cascadia Code", 10))
         config_layout.addWidget(self.config_editor, 1)
@@ -1458,7 +1459,7 @@ class ProviderSwitchWindow(QMainWindow):
         auth_panel = GlassPanel(strong=True)
         auth_layout = QVBoxLayout(auth_panel)
         auth_layout.setContentsMargins(18, 16, 18, 16)
-        auth_layout.addWidget(self._section_title("OpenAI 官方登录态"))
+        auth_layout.addWidget(self._section_title("Codex App 官方账号凭据"))
         self.auth_status_label = QLabel("正在检查…")
         self.auth_status_label.setProperty("class", "body")
         self.auth_status_label.setWordWrap(True)
@@ -1592,12 +1593,18 @@ class ProviderSwitchWindow(QMainWindow):
         suffix = f" · {route_note}" if route_note else ""
         self.auth_status_label.setText(f"{status.label} · {status.state}{suffix}")
         self.auth_status_label.setProperty("tone", tone)
-        self.auth_path_label.setText(f"凭据位置：{status.auth_path}（文件存在：{'是' if status.auth_file_exists else '否'}）")
+        source = f"App 认证程序：{status.runtime_path}\n" if status.runtime_path else ""
+        detail = f"\n{status.detail}" if status.detail else ""
+        self.auth_path_label.setText(
+            f"{source}所选配置的凭据位置：{status.auth_path}（文件存在：{'是' if status.auth_file_exists else '否'}）"
+            f"{detail}\n仅检查 App 对应凭据库；CLI 使用相同目录时共享认证。"
+        )
         self._sync_auth_controls()
         self._update_policy_text()
         self._update_openai_availability()
 
     def _handle_auth_error(self, exc: BaseException) -> None:
+        self.cached_auth = AuthStatus("unknown", False, self.controller.codex_home / "auth.json")
         self._sync_auth_controls()
         self.auth_status_label.setText(f"检查失败：{exc}")
         self._update_openai_availability()
@@ -1978,8 +1985,10 @@ class ProviderSwitchWindow(QMainWindow):
 
     def _handle_local_state_error(self, exc: BaseException) -> None:
         self._local_refresh_in_progress = False
+        self.cached_auth = AuthStatus("unknown", False, self.controller.codex_home / "auth.json")
         self._set_busy(False, "本地刷新失败")
         self._sync_auth_controls()
+        self._update_openai_availability()
         self.dashboard_summary.setText(f"读取配置失败：{exc}")
 
 
@@ -2067,12 +2076,14 @@ class ProviderSwitchWindow(QMainWindow):
             )
             return
 
+        if profile_id == "openai":
+            self._start_switch(profile_id, True)
+            return
         try:
             current_id = self.controller.detect_active_profile()
         except Exception:
             current_id = self.controller.settings.active_profile_id
-        if current_id != "openai" and profile_id != "openai":
-            # Only transitions involving the official route need a coexistence choice.
+        if current_id != "openai":
             self._start_switch(profile_id, True)
             return
 
@@ -2395,7 +2406,8 @@ class SetupWizard(QDialog):
             if not auth.official_account_logged_in
             else "openai 官方默认"
         )
-        self.environment_status.setText(f"当前 provider：{route}\n官方账号登录：{auth.label}")
+        detail = f"\n{auth.detail}" if auth.detail else ""
+        self.environment_status.setText(f"当前 provider：{route}\nApp 官方账号凭据：{auth.label}{detail}")
         self.wizard_retain_auth.setChecked(auth.official_account_logged_in)
         if auth.official_account_logged_in:
             self.wizard_route.setCurrentIndex(0)

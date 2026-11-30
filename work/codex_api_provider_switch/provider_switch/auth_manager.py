@@ -1,15 +1,24 @@
 from __future__ import annotations
 
 import os
-import shutil
+import re
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from .desktop_runtime import DesktopRuntime, locate_desktop_runtime
+
 
 class CodexAuthError(RuntimeError):
     pass
+
+
+class _AppBindingError(CodexAuthError):
+    def __init__(self, state: str, message: str) -> None:
+        super().__init__(message)
+        self.state = state
 
 
 @dataclass(slots=True)
@@ -18,6 +27,7 @@ class AuthStatus:
     auth_file_exists: bool
     auth_path: Path
     detail: str = ""
+    runtime_path: Path | None = None
 
     @property
     def logged_in(self) -> bool:
@@ -33,12 +43,13 @@ class AuthStatus:
     @property
     def label(self) -> str:
         return {
-            "chatgpt": "ChatGPT 官方账号已登录",
-            "api_key": "检测到 OpenAI API Key（非官方账号登录态）",
+            "chatgpt": "Codex App：已保存 ChatGPT 官方账号凭据",
+            "api_key": "Codex App：检测到 API Key（非官方账号登录态）",
             "authenticated": "检测到未分类凭据（不启用官方直连）",
-            "signed_out": "未登录 OpenAI",
-            "unavailable": "Codex CLI 不可用",
-            "unknown": "登录状态无法确认",
+            "signed_out": "Codex App：未登录 OpenAI",
+            "unavailable": "未找到 Codex App 认证程序",
+            "home_mismatch": "所选配置目录与 Codex App 不一致",
+            "unknown": "Codex App 登录状态无法确认",
         }.get(self.state, "登录状态无法确认")
 
 
@@ -55,7 +66,11 @@ def _login_flags() -> int:
 
 
 class CodexAuthManager:
-    """Manage Codex authentication through the supported CLI commands."""
+    """Bind authentication to the desktop runtime and its credential directory.
+
+    The App's bundled executable implements the supported login commands;
+    a separately installed CLI and its environment must never decide status.
+    """
 
     def __init__(
         self,
@@ -64,58 +79,70 @@ class CodexAuthManager:
         runner: Runner = subprocess.run,
         popen_factory: PopenFactory = subprocess.Popen,
         command: str | None = None,
+        runtime_locator: Callable[[], DesktopRuntime | None] | None = None,
     ) -> None:
         self.codex_home = codex_home.expanduser().resolve(strict=False)
         self.auth_path = self.codex_home / "auth.json"
         self._runner = runner
         self._popen = popen_factory
-        self.command = command or self._find_command() or "codex"
+        # Explicit command is for isolated integrations/tests, never populated
+        # from PATH, settings, CODEX_CLI_PATH or the current shell.
+        self._explicit_runtime = (
+            DesktopRuntime(Path(command), self.codex_home, "explicit") if command else None
+        )
+        self._runtime_locator = runtime_locator or locate_desktop_runtime
+        self._runtime: DesktopRuntime | None = None
+        self._runtime_checked_at = float("-inf")
 
-    @staticmethod
-    def _find_command() -> str | None:
-        """Find the Codex CLI even when the packaged app has a reduced PATH.
-
-        The desktop build is often launched from Explorer, where npm's global
-        bin directory is not present in the inherited PATH.  ``codex.cmd`` is
-        the normal Windows shim, so include the common per-user locations and
-        let ``_argv`` wrap it through ``cmd.exe`` when needed.
-        """
-        candidates = ["codex", "codex.cmd", "codex.exe"]
-        appdata = os.environ.get("APPDATA", "")
-        local_app_data = os.environ.get("LOCALAPPDATA", "")
-        if appdata:
-            candidates.append(str(Path(appdata) / "npm" / "codex.cmd"))
-        if local_app_data:
-            candidates.extend(
-                [
-                    str(Path(local_app_data) / "npm" / "codex.cmd"),
-                    str(Path(local_app_data) / "Programs" / "codex" / "codex.exe"),
-                ]
+    def _app_runtime(self) -> DesktopRuntime:
+        if self._explicit_runtime is not None:
+            return self._explicit_runtime
+        if time.monotonic() - self._runtime_checked_at >= 5:
+            self._runtime = self._runtime_locator()
+            self._runtime_checked_at = time.monotonic()
+        runtime = self._runtime
+        if runtime is None:
+            raise _AppBindingError("unavailable", "请安装或启动 Codex App；不会使用单独安装的 CLI 登录态。")
+        if runtime.codex_home is None:
+            raise _AppBindingError("unknown", "无法确认运行中 App 的配置目录，请检查 App 后重新检测。")
+        if runtime.codex_home.resolve(strict=False) != self.codex_home:
+            raise _AppBindingError(
+                "home_mismatch", f"请将 Codex Home 设为 App 的目录：{runtime.codex_home}；未读取其他目录凭据。"
             )
-        for candidate in candidates:
-            found = shutil.which(candidate)
-            if found:
-                return found
-            path = Path(candidate).expanduser()
-            if path.is_file():
-                return str(path)
-        return None
+        return runtime
 
     def _argv(self, *args: str) -> list[str]:
         """Build a subprocess argv that works for exe and Windows shims."""
-        command = str(self.command)
+        command = str(self._app_runtime().command)
         if os.name == "nt" and Path(command).suffix.casefold() in {".cmd", ".bat"}:
             return [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", command, *args]
         return [command, *args]
 
     def _environment(self) -> dict[str, str]:
         env = os.environ.copy()
+        excluded = {
+            "OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL",
+            "CHATGPT_BASE_URL", "CODEX_CLI_PATH", "CODEX_AUTH_TOKEN", "OPENAI_ORG_ID",
+            "OPENAI_ORGANIZATION", "OPENAI_PROJECT_ID", "CODEX_AUTH_JSON",
+            "CODEX_REFRESH_TOKEN_URL_OVERRIDE", "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+        }
+        for key in list(env):
+            if key.upper() in excluded or key.upper().startswith("CODEX_APP_SERVER_LOGIN_"):
+                del env[key]
         env["CODEX_HOME"] = str(self.codex_home)
         return env
+
+    def _login_command(self) -> list[str]:
+        """Native APIs may prefer API auth; explicit official login overrides it.
+
+        The override applies to this process only, never to config.toml.
+        """
+        return self._argv("-c", 'forced_login_method="chatgpt"', "login")
 
     def status(self) -> AuthStatus:
         exists = self.auth_path.exists()
         try:
+            runtime = self._app_runtime()
             result = self._runner(
                 self._argv("login", "status"),
                 capture_output=True,
@@ -123,22 +150,27 @@ class CodexAuthManager:
                 timeout=20,
                 creationflags=_hidden_flags(),
                 env=self._environment(),
+                cwd=str(self.codex_home),
                 check=False,
             )
+        except _AppBindingError as exc:
+            return AuthStatus(exc.state, exists, self.auth_path, str(exc))
         except (OSError, subprocess.SubprocessError):
-            return AuthStatus("unavailable", exists, self.auth_path)
+            return AuthStatus("unknown", exists, self.auth_path, "App 认证检查失败，请重新检查。")
         output = f"{getattr(result, 'stdout', '')}\n{getattr(result, 'stderr', '')}".casefold()
-        if getattr(result, "returncode", 1) == 0 and "logged in using" in output:
-            if "chatgpt" in output:
+        match = re.search(r"(?m)^logged in using ([^\r\n]+)", output)
+        if getattr(result, "returncode", 1) == 0 and match:
+            method = match.group(1).strip()
+            if method.startswith("chatgpt"):
                 state = "chatgpt"
-            elif "api key" in output:
+            elif method.startswith(("an api key", "api key")):
                 state = "api_key"
             else:
                 state = "authenticated"
-            return AuthStatus(state, exists, self.auth_path)
-        if "not logged" in output or "login required" in output or not exists:
-            return AuthStatus("signed_out", exists, self.auth_path)
-        return AuthStatus("unknown", exists, self.auth_path)
+            return AuthStatus(state, exists, self.auth_path, runtime_path=runtime.command)
+        if "not logged" in output or "login required" in output:
+            return AuthStatus("signed_out", exists, self.auth_path, runtime_path=runtime.command)
+        return AuthStatus("unknown", exists, self.auth_path, "App 认证检查未返回可确认的结果。", runtime.command)
 
     def logout(self) -> AuthStatus:
         try:
@@ -149,16 +181,15 @@ class CodexAuthManager:
                 timeout=30,
                 creationflags=_hidden_flags(),
                 env=self._environment(),
+                cwd=str(self.codex_home),
                 check=False,
             )
-        except FileNotFoundError:
-            result = None
         except (OSError, subprocess.SubprocessError) as exc:
-            raise CodexAuthError(f"无法执行 Codex 退出登录：{exc}") from exc
+            raise CodexAuthError("无法执行 App 退出登录，凭据文件未删除。") from exc
         if result is not None and getattr(result, "returncode", 1) != 0:
             output = f"{getattr(result, 'stdout', '')}\n{getattr(result, 'stderr', '')}".casefold()
             if "not logged" not in output:
-                raise CodexAuthError("Codex 未能清除当前登录态，请在终端运行 codex logout。")
+                raise CodexAuthError("App 未能清除当前登录态，请在 Codex App 中退出后重新检查。")
         try:
             self.auth_path.unlink(missing_ok=True)
         except OSError as exc:
@@ -171,8 +202,9 @@ class CodexAuthManager:
     def login_interactive(self) -> AuthStatus:
         try:
             process = self._popen(
-                self._argv("login"),
+                self._login_command(),
                 env=self._environment(),
+                cwd=str(self.codex_home),
                 creationflags=_login_flags(),
             )
             return_code = process.wait()
